@@ -3147,6 +3147,28 @@ async function handleAcpMessage(msg) {
       const snapshot = await zcode.request('session/create', createParams);
       let meta = extractSnapshotMeta(snapshot);
       if (!meta.sessionId) throw new Error('ZCode session/create returned no sessionId');
+      // ZCode snapshots may carry models without a selected default
+      // (settings.model.current is optional). buildConfigOptions omits the
+      // model option in that case, leaving hosts with no model to pick, so
+      // select the first listed model here.
+      if (!meta.modelValue && meta.models.length > 0) {
+        const preferred = meta.models[0];
+        const ref = parseModelValue(preferred.value);
+        const modelParams = { providerId: ref.providerId, modelId: ref.modelId };
+        if (preferred.reasoningLevel) modelParams.options = { reasoningLevel: preferred.reasoningLevel };
+        log('session/new snapshot has no default model; selecting', preferred.value);
+        const snapshot2 = await zcode.request('session/setModel', { sessionId: meta.sessionId, model: modelParams });
+        const meta2 = extractSnapshotMeta(snapshot2);
+        if (meta2.modelValue) {
+          // setModel snapshots trim the model list in ZCode 0.18.4; keep the
+          // fuller list from session/create so hosts still see every model.
+          if (meta2.models.length > 1) meta.models = meta2.models;
+          meta.modelValue = meta2.modelValue;
+          if (meta2.thoughtLevel) meta.thoughtLevel = meta2.thoughtLevel;
+          if (meta2.thoughtLevels.length > 0) meta.thoughtLevels = meta2.thoughtLevels;
+        }
+      }
+      log('session/new snapshot:', meta.models.length, 'models, current', meta.modelValue || 'none');
 
       // Apply the plugin-configured default model after the session exists.
       // ZCode session/create with a model requires a per-model reasoningLevel;
